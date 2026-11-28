@@ -6,6 +6,7 @@ import type { Socket } from "socket.io-client";
 import rough from "roughjs";
 import { Minus, Plus } from "lucide-react";
 import { LinkModal } from "./QuickModals";
+import { SketnixLaserStroke, drawLaserOutline, type UserLaserState } from "@/lib/laserPointer";
 import type { Cursor, Point, Stroke, StrokeStyle } from "@/types/whiteboard";
 
 type RoomState = {
@@ -100,7 +101,7 @@ export function StreamCanvas({
     origBox: { width: number; height: number };
     origFontSize: number;
   } | null>(null);
-  const laserTrailsRef = useRef<Map<string, { x: number; y: number; color: string; t: number }[]>>(new Map());
+  const laserTrailsRef = useRef<Map<string, UserLaserState>>(new Map());
   const laserEmitRef = useRef(0);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const editingOpenedAtRef = useRef(0);
@@ -548,11 +549,44 @@ export function StreamCanvas({
       onItemsChange?.(strokesRef.current);
       scheduleRedraw();
     };
-    const laserMove = ({ id, x, y, color }: { id: string; x: number; y: number; color: string }) => {
+    const laserMove = ({
+      id,
+      x,
+      y,
+      color,
+      phase
+    }: {
+      id: string;
+      x: number;
+      y: number;
+      color: string;
+      phase?: "start" | "move" | "end";
+    }) => {
       const now = performance.now();
-      const trail = laserTrailsRef.current.get(id) || [];
-      trail.push({ x, y, color, t: now });
-      laserTrailsRef.current.set(id, trail.filter((p) => now - p.t < 800));
+      let state = laserTrailsRef.current.get(id);
+      if (!state) {
+        state = { color, past: [] };
+        laserTrailsRef.current.set(id, state);
+      }
+      state.color = color;
+
+      if (phase === "start" || (!state.current && phase !== "end")) {
+        if (state.current) {
+          state.current.close();
+          state.past.push(state.current);
+        }
+        state.current = new SketnixLaserStroke();
+        state.current.addPoint([x, y, now]);
+      } else if (phase === "end") {
+        if (state.current) {
+          state.current.addPoint([x, y, now]);
+          state.current.close();
+          state.past.push(state.current);
+          state.current = undefined;
+        }
+      } else if (state.current) {
+        state.current.addPoint([x, y, now]);
+      }
       scheduleRedraw();
     };
     const cameraSync = ({ userId, x, y, zoom }: { userId: string; x: number; y: number; zoom: number }) => {
@@ -830,8 +864,7 @@ export function StreamCanvas({
     }
 
     if (tool.type === "laser") {
-      laserTrailsRef.current.set("me", []);
-      maybeEmitLaser(point);
+      maybeEmitLaser(point, "start");
       event.currentTarget.setPointerCapture(event.pointerId);
       return;
     }
@@ -908,7 +941,7 @@ export function StreamCanvas({
 
     if (tool.type === "laser") {
       if (event.buttons === 1) {
-        maybeEmitLaser(point);
+        maybeEmitLaser(point, "move");
       }
       return;
     }
@@ -1092,6 +1125,9 @@ export function StreamCanvas({
     }
 
     if (tool.type === "laser") {
+      const rect = event.currentTarget.getBoundingClientRect();
+      const endPoint = screenToWorld(event.clientX - rect.left, event.clientY - rect.top);
+      maybeEmitLaser(endPoint, "end");
       if (event.currentTarget.hasPointerCapture(event.pointerId)) {
         event.currentTarget.releasePointerCapture(event.pointerId);
       }
@@ -1391,17 +1427,40 @@ export function StreamCanvas({
     socket.emit("cursor-leave");
   }
 
-  function maybeEmitLaser(point: Point) {
+  function maybeEmitLaser(point: Point, phase: "start" | "move" | "end") {
     const now = performance.now();
     const color = tool.color === "#111827" ? "#ef4444" : tool.color;
-    const trail = laserTrailsRef.current.get("me") || [];
-    trail.push({ x: point.x, y: point.y, color, t: now });
-    laserTrailsRef.current.set("me", trail.filter((p) => now - p.t < 800));
+    let state = laserTrailsRef.current.get("me");
+    if (!state) {
+      state = { color, past: [] };
+      laserTrailsRef.current.set("me", state);
+    }
+    state.color = color;
+
+    if (phase === "start") {
+      if (state.current) {
+        state.current.close();
+        state.past.push(state.current);
+      }
+      state.current = new SketnixLaserStroke();
+      state.current.addPoint([point.x, point.y, now]);
+    } else if (phase === "move") {
+      if (!state.current) state.current = new SketnixLaserStroke();
+      state.current.addPoint([point.x, point.y, now]);
+    } else if (phase === "end") {
+      if (state.current) {
+        state.current.addPoint([point.x, point.y, now]);
+        state.current.close();
+        state.past.push(state.current);
+        state.current = undefined;
+      }
+    }
     scheduleRedraw();
 
-    if (!socket || now - laserEmitRef.current < 20) return;
+    if (!socket) return;
+    if (phase === "move" && now - laserEmitRef.current < 20) return;
     laserEmitRef.current = now;
-    socket.emit("laser-move", { x: point.x, y: point.y, color });
+    socket.emit("laser-move", { x: point.x, y: point.y, color, phase });
   }
 
   function runCanvasAction(action: string) {
@@ -1829,43 +1888,32 @@ export function StreamCanvas({
       context.restore();
     }
 
-    // Laser pointer trails (ephemeral)
-    const now = performance.now();
+    // Laser pointer trails (smooth tapered polygon engine)
     let hasActiveLaser = false;
-    laserTrailsRef.current.forEach((trail, id) => {
-      const fresh = trail.filter((p) => now - p.t < 800);
-      if (fresh.length === 0) {
+    const laserSize = 5 / cam.zoom;
+    laserTrailsRef.current.forEach((state, id) => {
+      const alivePast: SketnixLaserStroke[] = [];
+      for (const stroke of state.past) {
+        const outline = stroke.getStrokeOutline(laserSize);
+        if (outline.length > 0) {
+          drawLaserOutline(context, outline, state.color);
+          alivePast.push(stroke);
+          hasActiveLaser = true;
+        }
+      }
+      state.past = alivePast;
+
+      if (state.current) {
+        const outline = state.current.getStrokeOutline(laserSize);
+        if (outline.length > 0) {
+          drawLaserOutline(context, outline, state.color);
+        }
+        hasActiveLaser = true;
+      }
+
+      if (!state.current && state.past.length === 0) {
         laserTrailsRef.current.delete(id);
-        return;
       }
-      laserTrailsRef.current.set(id, fresh);
-      hasActiveLaser = true;
-      context.save();
-      context.lineCap = "round";
-      context.lineJoin = "round";
-      for (let i = 1; i < fresh.length; i++) {
-        if (fresh[i].t - fresh[i - 1].t > 120) continue;
-        const age = (now - fresh[i].t) / 800;
-        context.strokeStyle = fresh[i].color;
-        context.globalAlpha = Math.max(0, 1 - age) * 0.85;
-        context.lineWidth = (4 * (1 - age * 0.5)) / cam.zoom;
-        context.beginPath();
-        context.moveTo(fresh[i - 1].x, fresh[i - 1].y);
-        context.lineTo(fresh[i].x, fresh[i].y);
-        context.stroke();
-      }
-      const tip = fresh[fresh.length - 1];
-      const tipAge = (now - tip.t) / 800;
-      context.globalAlpha = Math.max(0, 1 - tipAge) * 0.35;
-      context.fillStyle = tip.color;
-      context.beginPath();
-      context.arc(tip.x, tip.y, 10 / cam.zoom, 0, Math.PI * 2);
-      context.fill();
-      context.globalAlpha = Math.max(0, 1 - tipAge);
-      context.beginPath();
-      context.arc(tip.x, tip.y, 4.5 / cam.zoom, 0, Math.PI * 2);
-      context.fill();
-      context.restore();
     });
 
     context.restore();

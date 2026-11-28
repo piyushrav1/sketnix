@@ -171,7 +171,7 @@ export function AccountMenu({
             </div>
           </div>
 
-          {/* Excalidraw-style Collaborators List ("Who's here") */}
+          {/* Collaborators List ("Who's here") */}
           {activeUsers.length > 0 && (
             <div className={`border-b p-2.5 ${darkMode ? "border-slate-800" : "border-slate-100"}`}>
               <div className="mb-1.5 flex items-center justify-between px-1.5">

@@ -488,10 +488,10 @@ io.on("connection", (socket) => {
     socket.to(roomID).emit("camera-sync", { userId: user.id, x, y, zoom });
   });
 
-  socket.on("laser-move", ({ x, y, color }) => {
+  socket.on("laser-move", ({ x, y, color, phase }) => {
     const { roomID, user } = socket.data;
     if (!roomID || !user) return;
-    socket.to(roomID).emit("laser-move", { id: user.id, x, y, color });
+    socket.to(roomID).emit("laser-move", { id: user.id, x, y, color, phase });
   });
 
   on("clear-canvas", async () => {
