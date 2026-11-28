@@ -9,6 +9,7 @@ import {
   signSessionToken
 } from "@/server/auth";
 import { checkRateLimit } from "@/server/rateLimit";
+import { generateEmailOtp, hashOtp, sendVerificationEmail } from "@/server/mailer";
 
 // Constant-time dummy hash used when user is not found to prevent email enumeration via timing
 const DUMMY_HASH = "$2a$12$C6UzMDM.H6dfI/f/IKcEeO7eM2I8vQ9bH5mX5yKzP4N6lG8H1jK2m";
@@ -61,6 +62,28 @@ export async function POST(request: Request) {
       { $set: { failedLoginAttempts: attempts >= 5 ? 0 : attempts, lockUntil } }
     );
     return NextResponse.json({ error: "Invalid email or password" }, { status: 401 });
+  }
+
+  if (user.provider === "credentials" && !user.emailVerified) {
+    const expired = !user.emailVerificationExpiresAt || user.emailVerificationExpiresAt.getTime() < Date.now();
+    if (expired) {
+      const otp = generateEmailOtp();
+      await User.updateOne(
+        { _id: user._id },
+        {
+          $set: {
+            emailVerificationCodeHash: hashOtp(otp),
+            emailVerificationExpiresAt: new Date(Date.now() + 10 * 60 * 1000),
+            emailVerificationAttempts: 0
+          }
+        }
+      );
+      await sendVerificationEmail({ to: user.email, name: user.name, code: otp }).catch(() => {});
+    }
+    return NextResponse.json(
+      { error: "Please verify your email address", requiresVerification: true, email: user.email },
+      { status: 403 }
+    );
   }
 
   await User.updateOne(

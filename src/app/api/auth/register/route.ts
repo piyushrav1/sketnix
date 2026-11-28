@@ -2,16 +2,12 @@ import bcrypt from "bcryptjs";
 import { NextResponse } from "next/server";
 import { connectMongo } from "@/server/db";
 import { User } from "@/server/models";
-import {
-  getClientIp,
-  pickUserColor,
-  SESSION_COOKIE,
-  sessionCookieOptions,
-  signSessionToken
-} from "@/server/auth";
+import { getClientIp, pickUserColor } from "@/server/auth";
 import { checkRateLimit } from "@/server/rateLimit";
-
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+import { validateEmailFormat } from "@/lib/emailValidation";
+import { validatePasswordStrength } from "@/lib/passwordValidation";
+import { hasValidMxRecord } from "@/server/emailMx";
+import { generateEmailOtp, hashOtp, sendVerificationEmail } from "@/server/mailer";
 
 export async function POST(request: Request) {
   const ip = getClientIp(request);
@@ -37,57 +33,72 @@ export async function POST(request: Request) {
   if (name.length < 2) {
     return NextResponse.json({ error: "Display name must be at least 2 characters" }, { status: 400 });
   }
-  if (!EMAIL_RE.test(email) || email.length > 160) {
-    return NextResponse.json({ error: "Enter a valid email address" }, { status: 400 });
+  const emailCheck = validateEmailFormat(email);
+  if (!emailCheck.valid) {
+    return NextResponse.json({ error: emailCheck.reason || "Please enter a valid email address." }, { status: 400 });
   }
-  if (password.length < 8 || password.length > 128) {
-    return NextResponse.json({ error: "Password must be between 8 and 128 characters" }, { status: 400 });
+  if (!(await hasValidMxRecord(email))) {
+    return NextResponse.json(
+      { error: "Please enter a valid email address — this domain cannot receive emails." },
+      { status: 400 }
+    );
+  }
+  const pwCheck = validatePasswordStrength(password, email);
+  if (!pwCheck.valid) {
+    return NextResponse.json({ error: pwCheck.reason || "Password is too weak" }, { status: 400 });
   }
 
   await connectMongo();
 
-  const existing = await User.findOne({ email }).lean();
-  if (existing) {
+  const existing = await User.findOne({ email });
+  if (existing && (existing.emailVerified || existing.provider !== "credentials")) {
     return NextResponse.json({ error: "An account with this email already exists" }, { status: 409 });
   }
 
   const passwordHash = await bcrypt.hash(password, 12);
-  const color = pickUserColor();
-  const user = await User.create({
-    name,
-    email,
-    passwordHash,
-    color,
-    provider: "credentials",
-    emailVerified: false,
-    tokenVersion: 0
-  });
+  const otp = generateEmailOtp();
+  const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
 
-  const token = await signSessionToken({
-    id: user._id.toString(),
-    name: user.name,
-    color: user.color,
-    avatar: user.avatar,
-    provider: user.provider,
-    isGuest: false,
-    tokenVersion: user.tokenVersion
-  });
+  let user;
+  let isNew = false;
+  if (existing && !existing.emailVerified) {
+    existing.name = name;
+    existing.passwordHash = passwordHash;
+    existing.emailVerificationCodeHash = hashOtp(otp);
+    existing.emailVerificationExpiresAt = expiresAt;
+    existing.emailVerificationAttempts = 0;
+    user = await existing.save();
+  } else {
+    isNew = true;
+    user = await User.create({
+      name,
+      email,
+      passwordHash,
+      color: pickUserColor(),
+      provider: "credentials",
+      emailVerified: false,
+      emailVerificationCodeHash: hashOtp(otp),
+      emailVerificationExpiresAt: expiresAt,
+      emailVerificationAttempts: 0,
+      tokenVersion: 0
+    });
+  }
 
-  const response = NextResponse.json(
+  try {
+    await sendVerificationEmail({ to: email, name, code: otp });
+  } catch {
+    if (isNew) await User.deleteOne({ _id: user._id });
+    return NextResponse.json(
+      { error: "Could not send verification email. Please try again later." },
+      { status: 502 }
+    );
+  }
+
+  return NextResponse.json(
     {
-      user: {
-        id: user._id.toString(),
-        name: user.name,
-        email: user.email,
-        color: user.color,
-        avatar: user.avatar,
-        provider: user.provider,
-        isGuest: false
-      }
+      requiresVerification: true,
+      email
     },
     { status: 201 }
   );
-  response.cookies.set(SESSION_COOKIE, token, sessionCookieOptions());
-  return response;
 }
-

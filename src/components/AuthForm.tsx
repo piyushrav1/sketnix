@@ -1,9 +1,12 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Eye, EyeOff, Loader2, UserCheck } from "lucide-react";
+import { ArrowLeft, Check, Eye, EyeOff, KeyRound, Loader2, MailCheck, UserCheck } from "lucide-react";
+import { validateEmailFormat } from "@/lib/emailValidation";
+import { validatePasswordStrength } from "@/lib/passwordValidation";
+import { ConfirmModal } from "@/components/QuickModals";
 
 const OAUTH_ERRORS: Record<string, string> = {
   google_not_configured: "Google Sign-In is not configured yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in environment variables.",
@@ -29,17 +32,59 @@ export function AuthForm({
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [busy, setBusy] = useState<"submit" | "guest" | null>(null);
+  const [busy, setBusy] = useState<"submit" | "guest" | "verify" | "resend" | "forgot" | "reset" | null>(null);
   const [error, setError] = useState(OAUTH_ERRORS[initialError] || initialError);
+  const [notice, setNotice] = useState("");
+  const [popupModal, setPopupModal] = useState<{ title: string; description: string } | null>(null);
+  const [verifyEmail, setVerifyEmail] = useState<string | null>(null);
+  const [resetStage, setResetStage] = useState<"email" | "code" | null>(null);
+  const [resetEmail, setResetEmail] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [otpCode, setOtpCode] = useState("");
+  const [resendCooldown, setResendCooldown] = useState(0);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const t = setTimeout(() => setResendCooldown((c) => c - 1), 1000);
+    return () => clearTimeout(t);
+  }, [resendCooldown]);
 
   const safeRedirect =
     redirectTo.startsWith("/") && !redirectTo.startsWith("//") && !redirectTo.startsWith("/\\")
       ? redirectTo
       : "/";
 
+  const pwStrength = validatePasswordStrength(resetStage === "code" ? newPassword : password, resetStage === "code" ? resetEmail : email);
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError("");
+
+    if (mode === "signup" && name.trim().length < 2) {
+      setPopupModal({
+        title: "Invalid Display Name",
+        description: "Display name must be at least 2 characters."
+      });
+      return;
+    }
+
+    const emailCheck = validateEmailFormat(email);
+    if (!emailCheck.valid) {
+      setPopupModal({
+        title: "Invalid Email Address",
+        description: emailCheck.reason || "Please enter a valid email address."
+      });
+      return;
+    }
+
+    if (mode === "signup" && !pwStrength.valid) {
+      setPopupModal({
+        title: "Password Requirement",
+        description: pwStrength.reason || "Please choose a stronger password."
+      });
+      return;
+    }
+
     setBusy("submit");
 
     try {
@@ -51,8 +96,22 @@ export function AuthForm({
         body: JSON.stringify(payload)
       });
       const data = await res.json();
+      if (data.requiresVerification) {
+        setVerifyEmail(data.email || email.trim().toLowerCase());
+        setOtpCode("");
+        setResendCooldown(60);
+        setBusy(null);
+        return;
+      }
       if (!res.ok) {
-        setError(data.error || "Authentication failed");
+        const msg = data.error || "Authentication failed";
+        if (res.status === 400 && msg.toLowerCase().includes("email")) {
+          setPopupModal({ title: "Invalid Email Address", description: msg });
+        } else if (res.status === 400 && msg.toLowerCase().includes("password")) {
+          setPopupModal({ title: "Password Requirement", description: msg });
+        } else {
+          setError(msg);
+        }
         setBusy(null);
         return;
       }
@@ -82,6 +141,128 @@ export function AuthForm({
     }
   }
 
+  async function handleVerifyOtp(e: FormEvent) {
+    e.preventDefault();
+    if (!verifyEmail) return;
+    setError("");
+    setBusy("verify");
+    try {
+      const res = await fetch("/api/auth/verify-email", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: verifyEmail, code: otpCode })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "Verification failed");
+        setBusy(null);
+        return;
+      }
+      router.push(safeRedirect);
+      router.refresh();
+    } catch {
+      setError("Network error. Please try again.");
+      setBusy(null);
+    }
+  }
+
+  async function handleResendOtp() {
+    if (!verifyEmail || resendCooldown > 0) return;
+    setError("");
+    setBusy("resend");
+    try {
+      const res = await fetch("/api/auth/resend-code", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: verifyEmail })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "Could not resend code");
+      } else {
+        setResendCooldown(60);
+      }
+    } catch {
+      setError("Network error. Please try again.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleSendResetCode(e: FormEvent) {
+    e.preventDefault();
+    setError("");
+    setNotice("");
+    const emailCheck = validateEmailFormat(resetEmail);
+    if (!emailCheck.valid) {
+      setPopupModal({
+        title: "Invalid Email Address",
+        description: emailCheck.reason || "Please enter a valid email address."
+      });
+      return;
+    }
+    setBusy("forgot");
+    try {
+      const res = await fetch("/api/auth/forgot-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: resetEmail })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "Could not send reset code");
+        setBusy(null);
+        return;
+      }
+      setResetStage("code");
+      setOtpCode("");
+      setNewPassword("");
+      setResendCooldown(60);
+      setBusy(null);
+    } catch {
+      setError("Network error. Please try again.");
+      setBusy(null);
+    }
+  }
+
+  async function handleResetPassword(e: FormEvent) {
+    e.preventDefault();
+    setError("");
+    if (otpCode.length !== 6) {
+      setError("Enter the 6-digit reset code");
+      return;
+    }
+    if (!pwStrength.valid) {
+      setPopupModal({
+        title: "Password Requirement",
+        description: pwStrength.reason || "Please choose a stronger password."
+      });
+      return;
+    }
+    setBusy("reset");
+    try {
+      const res = await fetch("/api/auth/reset-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: resetEmail, code: otpCode, password: newPassword })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "Could not reset password");
+        setBusy(null);
+        return;
+      }
+      setResetStage(null);
+      setEmail(resetEmail);
+      setPassword("");
+      setNotice("Password updated! Please sign in with your new password.");
+      setBusy(null);
+    } catch {
+      setError("Network error. Please try again.");
+      setBusy(null);
+    }
+  }
+
   return (
     <main className="flex min-h-screen items-center justify-center bg-[#f5f7fb] px-4 py-10">
       <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-7 shadow-soft">
@@ -93,9 +274,210 @@ export function AuthForm({
             <span className="text-lg font-bold tracking-tight text-slate-900">Sketnix</span>
           </Link>
           <span className="rounded-full bg-teal-50 px-2.5 py-0.5 text-[11px] font-semibold text-teal-700">
-            {mode === "signup" ? "Create Account" : "Welcome Back"}
+            {verifyEmail ? "Verify Email" : resetStage ? "Reset Password" : mode === "signup" ? "Create Account" : "Welcome Back"}
           </span>
         </div>
+
+        {resetStage ? (
+          <div>
+            <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-xl bg-teal-50 text-teal-600">
+              <KeyRound className="h-5 w-5" />
+            </div>
+            <h1 className="text-2xl font-semibold text-slate-950">
+              {resetStage === "email" ? "Forgot your password?" : "Set a new password"}
+            </h1>
+            <p className="mt-1 text-sm text-slate-500">
+              {resetStage === "email"
+                ? "Enter your account email and we'll send a 6-digit reset code."
+                : `Enter the 6-digit code sent to ${resetEmail.trim().toLowerCase()} and choose a strong password.`}
+            </p>
+
+            {resetStage === "email" ? (
+              <form onSubmit={handleSendResetCode} noValidate className="mt-5 space-y-4">
+                <div>
+                  <label className="text-xs font-semibold text-slate-700" htmlFor="reset-email">
+                    Email address
+                  </label>
+                  <input
+                    id="reset-email"
+                    type="email"
+                    autoFocus
+                    value={resetEmail}
+                    onChange={(e) => setResetEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    className="mt-1 h-11 w-full rounded-xl border border-slate-300 px-3 text-sm outline-none transition focus:border-teal-600 focus:ring-4 focus:ring-teal-100"
+                  />
+                </div>
+                {error ? (
+                  <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-600">{error}</p>
+                ) : null}
+                <button
+                  type="submit"
+                  disabled={busy !== null}
+                  className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-teal-600 text-sm font-semibold text-white transition hover:bg-teal-700 disabled:opacity-60"
+                >
+                  {busy === "forgot" && <Loader2 className="h-4 w-4 animate-spin" />}
+                  Send Reset Code
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={handleResetPassword} noValidate className="mt-5 space-y-4">
+                <div>
+                  <label className="text-xs font-semibold text-slate-700" htmlFor="reset-otp">
+                    6-digit reset code
+                  </label>
+                  <input
+                    id="reset-otp"
+                    autoFocus
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={otpCode}
+                    onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                    placeholder="123456"
+                    className="mt-1 h-12 w-full rounded-xl border border-slate-300 px-3 text-center font-mono text-2xl tracking-[0.4em] outline-none transition focus:border-teal-600 focus:ring-4 focus:ring-teal-100"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-slate-700" htmlFor="reset-password">
+                    New password
+                  </label>
+                  <div className="relative mt-1">
+                    <input
+                      id="reset-password"
+                      type={showPassword ? "text" : "password"}
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="At least 8 characters"
+                      className="h-11 w-full rounded-xl border border-slate-300 pl-3 pr-10 text-sm outline-none transition focus:border-teal-600 focus:ring-4 focus:ring-teal-100"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-slate-700"
+                      aria-label={showPassword ? "Hide password" : "Show password"}
+                    >
+                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+                  <div className="mt-2 flex items-center gap-1.5">
+                    {[1, 2, 3, 4].map((bar) => (
+                      <div
+                        key={bar}
+                        className={`h-1.5 flex-1 rounded-full transition-colors ${
+                          pwStrength.score >= bar
+                            ? pwStrength.score <= 1
+                              ? "bg-rose-500"
+                              : pwStrength.score === 2
+                                ? "bg-amber-500"
+                                : pwStrength.score === 3
+                                  ? "bg-teal-400"
+                                  : "bg-teal-600"
+                            : "bg-slate-200"
+                        }`}
+                      />
+                    ))}
+                    {newPassword.length > 0 && (
+                      <span className="ml-1 text-[10px] font-semibold text-slate-500">{pwStrength.label}</span>
+                    )}
+                  </div>
+                </div>
+                {error ? (
+                  <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-600">{error}</p>
+                ) : null}
+                <button
+                  type="submit"
+                  disabled={busy !== null}
+                  className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-teal-600 text-sm font-semibold text-white transition hover:bg-teal-700 disabled:opacity-60"
+                >
+                  {busy === "reset" && <Loader2 className="h-4 w-4 animate-spin" />}
+                  Update Password
+                </button>
+              </form>
+            )}
+
+            <div className="mt-4 flex items-center justify-between text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  setResetStage(null);
+                  setError("");
+                }}
+                className="flex items-center gap-1 font-medium text-slate-500 hover:text-slate-800"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                Back to sign in
+              </button>
+              {resetStage === "code" && (
+                <button
+                  type="button"
+                  onClick={handleSendResetCode}
+                  disabled={resendCooldown > 0 || busy !== null}
+                  className="font-semibold text-teal-700 hover:underline disabled:text-slate-400 disabled:no-underline"
+                >
+                  {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : "Resend code"}
+                </button>
+              )}
+            </div>
+          </div>
+        ) : verifyEmail ? (
+          <div>
+            <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-xl bg-teal-50 text-teal-600">
+              <MailCheck className="h-5 w-5" />
+            </div>
+            <h1 className="text-2xl font-semibold text-slate-950">Check your inbox</h1>
+            <p className="mt-1 text-sm text-slate-500">
+              We sent a 6-digit verification code to <span className="font-semibold text-slate-800">{verifyEmail}</span>.
+            </p>
+
+            <form onSubmit={handleVerifyOtp} className="mt-5 space-y-4">
+              <input
+                autoFocus
+                inputMode="numeric"
+                maxLength={6}
+                value={otpCode}
+                onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                placeholder="123456"
+                className="h-12 w-full rounded-xl border border-slate-300 px-3 text-center font-mono text-2xl tracking-[0.4em] outline-none transition focus:border-teal-600 focus:ring-4 focus:ring-teal-100"
+              />
+
+              {error ? (
+                <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-600">{error}</p>
+              ) : null}
+
+              <button
+                type="submit"
+                disabled={busy !== null || otpCode.length !== 6}
+                className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-teal-600 text-sm font-semibold text-white transition hover:bg-teal-700 disabled:opacity-60"
+              >
+                {busy === "verify" && <Loader2 className="h-4 w-4 animate-spin" />}
+                Verify &amp; Continue
+              </button>
+            </form>
+
+            <div className="mt-4 flex items-center justify-between text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  setVerifyEmail(null);
+                  setError("");
+                }}
+                className="flex items-center gap-1 font-medium text-slate-500 hover:text-slate-800"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                Back
+              </button>
+              <button
+                type="button"
+                onClick={handleResendOtp}
+                disabled={resendCooldown > 0 || busy !== null}
+                className="font-semibold text-teal-700 hover:underline disabled:text-slate-400 disabled:no-underline"
+              >
+                {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : "Resend code"}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
 
         <h1 className="text-2xl font-semibold text-slate-950">
           {mode === "signup" ? "Create your Sketnix account" : "Sign in to Sketnix"}
@@ -126,7 +508,7 @@ export function AuthForm({
           <div className="h-px flex-1 bg-slate-200" />
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-3.5">
+        <form onSubmit={handleSubmit} noValidate className="space-y-3.5">
           {mode === "signup" && (
             <div>
               <label className="text-xs font-semibold text-slate-700" htmlFor="auth-name">
@@ -162,9 +544,25 @@ export function AuthForm({
           </div>
 
           <div>
-            <label className="text-xs font-semibold text-slate-700" htmlFor="auth-password">
-              Password
-            </label>
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-semibold text-slate-700" htmlFor="auth-password">
+                Password
+              </label>
+              {mode === "login" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError("");
+                    setNotice("");
+                    setResetEmail(email);
+                    setResetStage("email");
+                  }}
+                  className="text-xs font-semibold text-teal-700 hover:underline"
+                >
+                  Forgot password?
+                </button>
+              )}
+            </div>
             <div className="relative mt-1">
               <input
                 id="auth-password"
@@ -187,7 +585,59 @@ export function AuthForm({
                 {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>
             </div>
+            {mode === "signup" && (
+              <div className="mt-2 space-y-1.5">
+                <div className="flex items-center gap-1.5">
+                  {[1, 2, 3, 4].map((bar) => (
+                    <div
+                      key={bar}
+                      className={`h-1.5 flex-1 rounded-full transition-colors ${
+                        pwStrength.score >= bar
+                          ? pwStrength.score <= 1
+                            ? "bg-rose-500"
+                            : pwStrength.score === 2
+                              ? "bg-amber-500"
+                              : pwStrength.score === 3
+                                ? "bg-teal-400"
+                                : "bg-teal-600"
+                          : "bg-slate-200"
+                      }`}
+                    />
+                  ))}
+                  {password.length > 0 && (
+                    <span className="ml-1 text-[10px] font-semibold text-slate-500">{pwStrength.label}</span>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px]">
+                  {[
+                    ["8+ chars", pwStrength.checks.length],
+                    ["A–Z", pwStrength.checks.upper],
+                    ["a–z", pwStrength.checks.lower],
+                    ["0–9", pwStrength.checks.number],
+                    ["!@#$", pwStrength.checks.special]
+                  ].map(([label, ok]) => (
+                    <span key={String(label)} className={`flex items-center gap-1 ${ok ? "font-medium text-teal-700" : "text-slate-400"}`}>
+                      <Check className={`h-3 w-3 ${ok ? "opacity-100" : "opacity-30"}`} />
+                      {label}
+                    </span>
+                  ))}
+                </div>
+                {!pwStrength.valid &&
+                  pwStrength.checks.length &&
+                  pwStrength.checks.upper &&
+                  pwStrength.checks.lower &&
+                  pwStrength.checks.number &&
+                  pwStrength.checks.special &&
+                  pwStrength.reason && (
+                    <p className="text-[11px] font-medium text-rose-600">{pwStrength.reason}</p>
+                  )}
+              </div>
+            )}
           </div>
+
+          {notice ? (
+            <p className="rounded-lg bg-teal-50 px-3 py-2 text-xs font-medium text-teal-700">{notice}</p>
+          ) : null}
 
           {error ? (
             <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-600">{error}</p>
@@ -230,7 +680,19 @@ export function AuthForm({
             </>
           )}
         </p>
+          </>
+        )}
       </div>
+
+      <ConfirmModal
+        open={popupModal !== null}
+        title={popupModal?.title || "Validation Error"}
+        description={popupModal?.description || ""}
+        confirmLabel="OK"
+        cancelLabel=""
+        onConfirm={() => {}}
+        onClose={() => setPopupModal(null)}
+      />
     </main>
   );
 }

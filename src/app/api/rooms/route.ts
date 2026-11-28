@@ -76,7 +76,7 @@ export async function DELETE(request: Request) {
   }
 
   const session = await getSessionFromRequest(request);
-  if (room.ownerId && session?.id !== room.ownerId) {
+  if (!session || (room.ownerId && session.id !== room.ownerId)) {
     return NextResponse.json({ deleted: false, error: "Only the room owner can delete this room" }, { status: 403 });
   }
 

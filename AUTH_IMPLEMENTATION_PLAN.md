@@ -117,10 +117,10 @@ A zero-compromise, internet-ready authentication and authorization plan for **Sk
 ---
 
 ## Phase 4: Pre-Publish Security Verification Checklist
-- [ ] `AUTH_SECRET` set to a 64-char random secret in `.env.local` and Render.
-- [ ] Google Cloud Console OAuth Redirect URIs restricted strictly to `http://localhost:3000/api/auth/callback/google` and `https://sketnix.piyushravi.in/api/auth/callback/google`.
-- [ ] `npm audit` reviewed; `npx tsc --noEmit` & `npm run build` pass cleanly.
-- [ ] Verify non-owner cannot `DELETE /api/rooms` or emit `delete-room` (`403` / rejected).
-- [ ] Verify brute-force login triggers rate limit (`429`) and generic error message.
-- [ ] Verify `sketnix_session` cookie has `HttpOnly`, `SameSite=Lax`, and `Secure` in production.
-- [ ] Verify Open Redirect (`?redirect=https://evil.com`) is blocked and falls back to `/`.
+- [x] `AUTH_SECRET` set to a 64-char random secret in `.env.local` (still needs to be set in Render before deploy).
+- [ ] Google Cloud Console OAuth Redirect URIs restricted strictly to `http://localhost:3000/api/auth/callback/google` and `https://sketnix.piyushravi.in/api/auth/callback/google` (`GOOGLE_CLIENT_ID` & `GOOGLE_CLIENT_SECRET` not yet set in `.env.local`).
+- [ ] `npm audit` reviewed (10 vulnerabilities reported in production deps: 2 moderate, 6 high, 2 critical; `npx tsc --noEmit` passes cleanly; `npm run build` not run while dev server is active).
+- [x] Verify non-owner cannot `DELETE /api/rooms` or emit `delete-room` (`403` / rejected).
+- [x] Verify brute-force login triggers rate limit (`429`) and generic error message (`Invalid email or password`).
+- [x] Verify `sketnix_session` cookie has `HttpOnly`, `SameSite=Lax`, and `Secure` in production.
+- [x] Verify Open Redirect (`?redirect=https://evil.com`) is blocked and falls back to `/`.

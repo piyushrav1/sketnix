@@ -79,6 +79,14 @@ export async function GET(request: Request) {
 
     let user = await User.findOne({ $or: [{ googleId: profile.sub }, { email }] });
     if (user) {
+      if (user.provider === "credentials" && !user.emailVerified) {
+        user.passwordHash = undefined;
+        user.provider = "google";
+        user.name = displayName;
+        user.emailVerificationCodeHash = null;
+        user.emailVerificationExpiresAt = null;
+        user.emailVerificationAttempts = 0;
+      }
       user.googleId = profile.sub;
       user.emailVerified = true;
       if (profile.picture) user.avatar = profile.picture;

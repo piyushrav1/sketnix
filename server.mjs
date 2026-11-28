@@ -487,7 +487,7 @@ io.on("connection", (socket) => {
 
     const room = await Room.findOne({ code: roomID }).select("ownerId").lean();
     if (!room) return;
-    if (room.ownerId && user?.id !== room.ownerId) {
+    if (!socket.data.authUser || (room.ownerId && user?.id !== room.ownerId)) {
       return socket.emit("room-error", "Only the room owner can delete this room");
     }
 
