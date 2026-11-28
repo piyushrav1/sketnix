@@ -481,9 +481,13 @@ export function StreamCanvas({
     };
     const end = ({ strokeID, zIndex }: { strokeID: string; zIndex: number }) => {
       const active = remoteActiveRef.current.get(strokeID);
-      if (!active) return;
-      remoteActiveRef.current.delete(strokeID);
-      strokesRef.current = [...strokesRef.current, { ...active, author: active.author || { id: "remote", name: "Remote" }, zIndex }];
+      if (active) {
+        remoteActiveRef.current.delete(strokeID);
+        strokesRef.current = [...strokesRef.current, { ...active, author: active.author || { id: "remote", name: "Remote" }, zIndex }];
+        onItemsChange?.(strokesRef.current);
+      } else {
+        strokesRef.current = strokesRef.current.map((s) => (s.strokeID === strokeID ? { ...s, zIndex } : s));
+      }
       scheduleRedraw();
     };
     const remove = ({ strokeID }: { strokeID: string }) => {
@@ -1281,10 +1285,16 @@ export function StreamCanvas({
         }
       ];
       onItemsChange?.(strokesRef.current);
-      socket.emit("end-stroke", { strokeID: active.strokeID, snapshot: canvasRef.current?.toDataURL("image/png") });
+      const needsSnapshot = strokesRef.current.length % 50 === 0;
+      socket.emit("end-stroke", {
+        strokeID: active.strokeID,
+        ...(needsSnapshot ? { snapshot: canvasRef.current?.toDataURL("image/png") } : {})
+      });
     }
-    
-    event.currentTarget.releasePointerCapture(event.pointerId);
+
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
     scheduleRedraw();
   }
 
@@ -2550,17 +2560,28 @@ function strokesToSvg(strokes: Stroke[], canvas: HTMLCanvasElement | null) {
   const vbWidth = hasStrokes ? Math.max(1, Math.ceil(maxX - minX + padding * 2)) : fallbackWidth;
   const vbHeight = hasStrokes ? Math.max(1, Math.ceil(maxY - minY + padding * 2)) : fallbackHeight;
 
+  const svgLines = (text: string, x: number, y: number, lineHeight: number) =>
+    text
+      .split("\n")
+      .map((line, i) => `<tspan x="${x}" dy="${i === 0 ? 0 : lineHeight}">${escapeXml(line)}</tspan>`)
+      .join("");
+
   const paths = [...strokes]
     .sort((a, b) => a.zIndex - b.zIndex)
     .map((stroke) => {
-      if (stroke.kind === "frame") {
+      let el = "";
+      if (stroke.kind === "image" && stroke.imageData) {
+        const origin = stroke.points[0] || { x: 0, y: 0 };
+        const w = stroke.box?.width || 240;
+        const h = stroke.box?.height || 180;
+        el = `<image href="${stroke.imageData}" x="${origin.x}" y="${origin.y}" width="${w}" height="${h}" />`;
+      } else if (stroke.kind === "frame") {
         const origin = stroke.points[0] || { x: 0, y: 0 };
         const w = stroke.box?.width || 360;
         const h = stroke.box?.height || 240;
         const label = escapeXml(stroke.text || "");
-        return `<g><rect x="${origin.x}" y="${origin.y}" width="${w}" height="${h}" rx="12" fill="rgba(241,245,249,0.55)" stroke="#0d9488" stroke-width="1.5" stroke-dasharray="6 4"/>${label ? `<text x="${origin.x + 8}" y="${origin.y - 6}" fill="#0d9488" font-size="12" font-weight="600" font-family="system-ui, sans-serif">${label}</text>` : ""}</g>`;
-      }
-      if (stroke.kind === "note") {
+        el = `<g><rect x="${origin.x}" y="${origin.y}" width="${w}" height="${h}" rx="12" fill="rgba(241,245,249,0.55)" stroke="#0d9488" stroke-width="1.5" stroke-dasharray="6 4"/>${label ? `<text x="${origin.x + 8}" y="${origin.y - 6}" fill="#0d9488" font-size="12" font-weight="600" font-family="system-ui, sans-serif">${label}</text>` : ""}</g>`;
+      } else if (stroke.kind === "note") {
         const origin = stroke.points[0] || { x: 0, y: 0 };
         const w = stroke.box?.width || 200;
         const h = stroke.box?.height || 150;
@@ -2568,22 +2589,31 @@ function strokesToSvg(strokes: Stroke[], canvas: HTMLCanvasElement | null) {
         const fontWeight = stroke.style.fontWeight || "normal";
         const fontStyle = stroke.style.fontStyle || "normal";
         const noteFill = stroke.style.fill || "#fef08a";
-        const text = escapeXml(stroke.text || "");
-        return `<g><rect x="${origin.x}" y="${origin.y}" width="${w}" height="${h}" rx="10" fill="${noteFill}" stroke="rgba(15,23,42,0.12)"/><text x="${origin.x + 12}" y="${origin.y + 12 + fontSize}" fill="${stroke.style.color || "#1e293b"}" font-size="${fontSize}" font-weight="${fontWeight}" font-style="${fontStyle}" font-family="system-ui, sans-serif">${text}</text></g>`;
-      }
-      if (stroke.kind === "text") {
+        const lh = fontSize * (stroke.style.lineHeight || 1.35);
+        el = `<g><rect x="${origin.x}" y="${origin.y}" width="${w}" height="${h}" rx="10" fill="${noteFill}" stroke="rgba(15,23,42,0.12)"/><text x="${origin.x + 12}" y="${origin.y + 12 + fontSize}" fill="${stroke.style.color || "#1e293b"}" font-size="${fontSize}" font-weight="${fontWeight}" font-style="${fontStyle}" font-family="system-ui, sans-serif">${svgLines(stroke.text || "", origin.x + 12, origin.y + 12 + fontSize, lh)}</text></g>`;
+      } else if (stroke.kind === "text") {
         const origin = stroke.points[0] || { x: 0, y: 0 };
         const fontSize = stroke.style.fontSize || Math.max(16, (stroke.style.width || 4) * 3);
         const fontWeight = stroke.style.fontWeight || "normal";
         const fontStyle = stroke.style.fontStyle || "normal";
-        const text = escapeXml(stroke.text || "");
-        return `<text x="${origin.x}" y="${origin.y + fontSize}" fill="${stroke.style.color}" font-size="${fontSize}" font-weight="${fontWeight}" font-style="${fontStyle}" font-family="system-ui, sans-serif">${text}</text>`;
+        const lh = fontSize * (stroke.style.lineHeight || 1.35);
+        el = `<text x="${origin.x}" y="${origin.y + fontSize}" fill="${stroke.style.color}" font-size="${fontSize}" font-weight="${fontWeight}" font-style="${fontStyle}" font-family="system-ui, sans-serif">${svgLines(stroke.text || "", origin.x, origin.y + fontSize, lh)}</text>`;
+      } else {
+        const points = stroke.points.map((point) => `${point.x},${point.y}`).join(" ");
+        const fill = stroke.style.fill || "none";
+        const opacity = stroke.style.opacity ?? 1;
+        const dash = stroke.style.dashed ? ` stroke-dasharray="8 6"` : "";
+        el = `<polyline points="${points}" fill="${fill}" stroke="${stroke.style.color}" stroke-width="${stroke.style.width}" stroke-opacity="${opacity}"${dash} stroke-linecap="round" stroke-linejoin="round"/>`;
       }
-      const points = stroke.points.map((point) => `${point.x},${point.y}`).join(" ");
-      const fill = stroke.style.fill || "none";
-      const opacity = stroke.style.opacity ?? 1;
-      const dash = stroke.style.dashed ? ` stroke-dasharray="8 6"` : "";
-      return `<polyline points="${points}" fill="${fill}" stroke="${stroke.style.color}" stroke-width="${stroke.style.width}" stroke-opacity="${opacity}"${dash} stroke-linecap="round" stroke-linejoin="round"/>`;
+
+      if (stroke.angle && Math.abs(stroke.angle) > 0.001) {
+        const b = getStrokeBounds(stroke);
+        const cx = (b.minX + b.maxX) / 2;
+        const cy = (b.minY + b.maxY) / 2;
+        const deg = (stroke.angle * 180) / Math.PI;
+        return `<g transform="rotate(${deg.toFixed(2)} ${cx.toFixed(2)} ${cy.toFixed(2)})">${el}</g>`;
+      }
+      return el;
     })
     .join("");
 

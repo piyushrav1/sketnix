@@ -7,20 +7,33 @@ import type { ChatMessage } from "@/types/whiteboard";
 export function ChatSidebar({
   messages,
   onSend,
-  me
+  meId,
+  initialLoaded = true
 }: {
   messages: ChatMessage[];
   onSend: (body: string) => void;
-  me: string;
+  meId: string;
+  initialLoaded?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [body, setBody] = useState("");
   const [unread, setUnread] = useState(0);
   const [lastSeenCount, setLastSeenCount] = useState(0);
+  const initializedRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  // Sync baseline once initial room history loads
+  useEffect(() => {
+    if (initialLoaded && !initializedRef.current) {
+      initializedRef.current = true;
+      setLastSeenCount(messages.length);
+      setUnread(0);
+    }
+  }, [initialLoaded, messages.length]);
 
   // Track unread messages
   useEffect(() => {
+    if (!initializedRef.current) return;
     if (open) {
       // When panel is open, mark all as seen
       setUnread(0);
@@ -127,7 +140,7 @@ export function ChatSidebar({
             </div>
           )}
           {messages.map((message) => {
-            const own = message.author.name === me;
+            const own = Boolean(meId && message.author.id === meId);
             return (
               <div key={message.id} className={own ? "ml-8 text-right" : "mr-8"}>
                 <p className="mb-1 text-[10px] font-medium text-slate-400">{message.author.name}</p>

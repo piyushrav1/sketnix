@@ -178,7 +178,7 @@ io.on("connection", (socket) => {
       io.to(roomID).emit("snapshot-saved", { strokeCount: zIndex });
     }
 
-    socket.to(roomID).emit("end-stroke", { strokeID, zIndex });
+    io.to(roomID).emit("end-stroke", { strokeID, zIndex });
   });
 
   socket.on("undo-request", async () => {
@@ -215,7 +215,12 @@ io.on("connection", (socket) => {
         ...(stroke.text !== undefined ? { text: stroke.text } : {}),
         ...(stroke.box ? { box: stroke.box } : {}),
         ...(stroke.groupId ? { groupId: stroke.groupId } : {}),
-        ...(stroke.locked ? { locked: stroke.locked } : {})
+        ...(stroke.locked ? { locked: stroke.locked } : {}),
+        ...(stroke.angle !== undefined ? { angle: stroke.angle } : {}),
+        ...(stroke.link ? { link: stroke.link } : {}),
+        ...(stroke.imageData ? { imageData: stroke.imageData } : {}),
+        ...(stroke.startBinding ? { startBinding: stroke.startBinding } : {}),
+        ...(stroke.endBinding ? { endBinding: stroke.endBinding } : {})
       });
     }
   });

@@ -321,7 +321,7 @@ export function MermaidModal({
         strokeID: crypto.randomUUID(),
         author: { id: "me", name: "Me" },
         points: [{ x: x + 10, y: cy - 12 }],
-        style: { color: "#0f172a", width: 4, fontSize: 15, fontWeight: "bold", textAlign: "center", fontFamily: "hand" },
+        style: { color: "#111827", width: 4, fontSize: 15, fontWeight: "bold", textAlign: "center", fontFamily: "hand" },
         zIndex: baseZ + items.length,
         kind: "text",
         text: n.label,

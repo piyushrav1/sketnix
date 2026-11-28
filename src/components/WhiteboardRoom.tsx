@@ -107,7 +107,11 @@ export function WhiteboardRoom({ roomID }: { roomID: string }) {
     onConfirm: () => void;
   } | null>(null);
   const [boardItems, setBoardItems] = useState<Stroke[]>([]);
-  const user = useMemo(readUser, []);
+  const [user, setUser] = useState<User>({ id: "", name: "Guest", color: "#2563eb" });
+
+  useEffect(() => {
+    setUser(readUser());
+  }, []);
 
   // Zoom state lifted from StreamCanvas
   const [zoomPercent, setZoomPercent] = useState(100);
@@ -125,6 +129,7 @@ export function WhiteboardRoom({ roomID }: { roomID: string }) {
   );
 
   useEffect(() => {
+    if (!user.id) return;
     const nextSocket = io({ transports: ["websocket"] });
     setSocket(nextSocket);
 
@@ -858,7 +863,14 @@ export function WhiteboardRoom({ roomID }: { roomID: string }) {
       </div>
 
       {/* Floating chat (renders its own toggle button + panel) */}
-      {!zenMode && <ChatSidebar messages={messages} onSend={sendMessage} me={user.name} />}
+      {!zenMode && (
+        <ChatSidebar
+          messages={messages}
+          onSend={sendMessage}
+          meId={user.id}
+          initialLoaded={roomState !== null}
+        />
+      )}
 
       <SearchModal
         open={searchOpen}
@@ -981,7 +993,7 @@ function readUser() {
     const saved = JSON.parse(localStorage.getItem("whiteboard-user") || "{}");
     const user = {
       id: saved.id || crypto.randomUUID(),
-      name: saved.name || "",
+      name: saved.name?.trim() || "Guest",
       color: saved.color || "#2563eb"
     };
     localStorage.setItem("whiteboard-user", JSON.stringify(user));
