@@ -57,7 +57,8 @@ export async function POST(request: Request) {
 
   try {
     await sendPasswordResetEmail({ to: email, name: user.name, code: otp });
-  } catch {
+  } catch (err) {
+    console.error("[Sketnix Mailer Error][forgot]", err);
     return NextResponse.json({ error: "Could not send reset email. Please try again later." }, { status: 502 });
   }
 

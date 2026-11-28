@@ -55,7 +55,8 @@ export async function POST(request: Request) {
 
   try {
     await sendVerificationEmail({ to: email, name: user.name, code: otp });
-  } catch {
+  } catch (err) {
+    console.error("[Sketnix Mailer Error][resend]", err);
     return NextResponse.json({ error: "Could not send verification email. Please try again later." }, { status: 502 });
   }
   return NextResponse.json({ ok: true });

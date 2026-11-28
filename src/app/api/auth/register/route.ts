@@ -86,7 +86,8 @@ export async function POST(request: Request) {
 
   try {
     await sendVerificationEmail({ to: email, name, code: otp });
-  } catch {
+  } catch (err) {
+    console.error("[Sketnix Mailer Error][register]", err);
     if (isNew) await User.deleteOne({ _id: user._id });
     return NextResponse.json(
       { error: "Could not send verification email. Please try again later." },
