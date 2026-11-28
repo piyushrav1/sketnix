@@ -52,6 +52,7 @@ export default function AccountDashboardPage() {
   const [pwMsg, setPwMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   const [editingRoom, setEditingRoom] = useState<{ code: string; name: string } | null>(null);
+  const [boardError, setBoardError] = useState<string | null>(null);
   const [confirmState, setConfirmState] = useState<{
     title: string;
     description: string;
@@ -153,31 +154,54 @@ export default function AccountDashboardPage() {
   }
 
   async function handleCreateBoard() {
-    const res = await fetch("/api/rooms", { method: "POST" });
-    if (res.ok) {
-      const data = await res.json();
+    setBoardError(null);
+    try {
+      const res = await fetch("/api/rooms", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setBoardError(data.error || "Could not create a new board.");
+        return;
+      }
       if (data.code) router.push(`/room/${data.code}`);
+    } catch {
+      setBoardError("Network error while creating board.");
     }
   }
 
   async function handleRenameRoom(code: string, nextName: string) {
     const clean = nextName.trim();
     if (!clean) return;
-    const res = await fetch("/api/rooms", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code, name: clean })
-    });
-    if (res.ok) {
+    setBoardError(null);
+    try {
+      const res = await fetch("/api/rooms", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code, name: clean })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setBoardError(data.error || "Could not rename board.");
+        return;
+      }
       setRooms((prev) => prev.map((r) => (r.code === code ? { ...r, name: clean } : r)));
       setEditingRoom(null);
+    } catch {
+      setBoardError("Network error while renaming board.");
     }
   }
 
   async function handleDeleteRoom(code: string) {
-    const res = await fetch(`/api/rooms?code=${code}`, { method: "DELETE" });
-    if (res.ok) {
+    setBoardError(null);
+    try {
+      const res = await fetch(`/api/rooms?code=${code}`, { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setBoardError(data.error || "Could not delete board.");
+        return;
+      }
       setRooms((prev) => prev.filter((r) => r.code !== code));
+    } catch {
+      setBoardError("Network error while deleting board.");
     }
   }
 
@@ -188,10 +212,18 @@ export default function AccountDashboardPage() {
   }
 
   async function handleDeleteAccount() {
-    const res = await fetch("/api/auth/profile", { method: "DELETE" });
-    if (res.ok) {
+    setBoardError(null);
+    try {
+      const res = await fetch("/api/auth/profile", { method: "DELETE" });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setBoardError(data.error || "Could not delete account.");
+        return;
+      }
       router.push("/");
       router.refresh();
+    } catch {
+      setBoardError("Network error while deleting account.");
     }
   }
 
@@ -454,6 +486,10 @@ export default function AccountDashboardPage() {
                 className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 text-sm outline-none focus:border-teal-600 focus:bg-white"
               />
             </div>
+
+            {boardError && (
+              <p className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-600">{boardError}</p>
+            )}
 
             <div className="mt-4 space-y-2.5">
               {filteredRooms.length === 0 ? (

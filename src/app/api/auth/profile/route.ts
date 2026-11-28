@@ -9,6 +9,7 @@ import {
   sessionCookieOptions,
   signSessionToken
 } from "@/server/auth";
+import { checkRateLimit } from "@/server/rateLimit";
 import { validatePasswordStrength } from "@/lib/passwordValidation";
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
@@ -65,6 +66,13 @@ export async function PATCH(request: Request) {
   if (body.newPassword !== undefined && body.newPassword !== "") {
     if (user.provider !== "credentials" || !user.passwordHash) {
       return NextResponse.json({ error: "Password cannot be changed for Google accounts" }, { status: 400 });
+    }
+    const pwLimit = checkRateLimit(`pw-change:${session.id}`, 5, 15 * 60 * 1000);
+    if (!pwLimit.allowed) {
+      return NextResponse.json(
+        { error: "Too many password change attempts. Please try again later." },
+        { status: 429, headers: { "Retry-After": String(pwLimit.retryAfterSec) } }
+      );
     }
     const currentPw = String(body.currentPassword || "");
     const ok = await bcrypt.compare(currentPw, user.passwordHash);

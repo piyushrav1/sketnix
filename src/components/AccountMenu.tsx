@@ -74,7 +74,7 @@ export function AccountMenu({
   }, [open]);
 
   useEffect(() => {
-    if (!open || !user || user.isGuest) return;
+    if (!open || user.isGuest !== false) return;
     let cancelled = false;
     setLoadingBoards(true);
     fetch("/api/rooms?mine=1")

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useCallback } from "react";
+import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { io, Socket } from "socket.io-client";
 import {
@@ -10,6 +10,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Bold,
+  ChevronDown,
   Circle,
   CircleDot,
   Clipboard,
@@ -42,6 +43,7 @@ import {
   RotateCcw,
   RotateCw,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Square,
   StickyNote,
@@ -100,6 +102,26 @@ export function WhiteboardRoom({ roomID }: { roomID: string }) {
   const [helpOpen, setHelpOpen] = useState(false);
   const [mermaidOpen, setMermaidOpen] = useState(false);
   const [followingId, setFollowingId] = useState<string | null>(null);
+  const [headerMenu, setHeaderMenu] = useState<"view" | "export" | null>(null);
+  const headerMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!headerMenu) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setHeaderMenu(null);
+    };
+    const onDown = (e: MouseEvent) => {
+      if (headerMenuRef.current && !headerMenuRef.current.contains(e.target as Node)) {
+        setHeaderMenu(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("mousedown", onDown);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("mousedown", onDown);
+    };
+  }, [headerMenu]);
   const [confirmState, setConfirmState] = useState<{
     title: string;
     description: string;
@@ -377,82 +399,214 @@ export function WhiteboardRoom({ roomID }: { roomID: string }) {
             />
           </div>
 
-          {/* Utility & Export controls */}
-          <div className="flex items-center gap-1">
+          {/* Clean 5-control Utility, Export & Account bar */}
+          <div className="flex items-center gap-1.5" ref={headerMenuRef}>
             <HeaderIconBtn active={false} dark={darkMode} onClick={() => setSearchOpen(true)} title="Search (Ctrl+F)">
               <Search className="h-3.5 w-3.5" />
-            </HeaderIconBtn>
-            <HeaderIconBtn active={false} dark={darkMode} onClick={() => setMermaidOpen(true)} title="Mermaid Diagram">
-              <GitBranch className="h-3.5 w-3.5" />
             </HeaderIconBtn>
             <HeaderIconBtn active={false} dark={darkMode} onClick={() => setPaletteOpen(true)} title="Command Palette (Ctrl+K)">
               <Sparkles className="h-3.5 w-3.5" />
             </HeaderIconBtn>
-            <HeaderIconBtn active={showGrid} dark={darkMode} onClick={() => setShowGrid((v) => !v)} title="Toggle Grid">
-              <Grid3X3 className="h-3.5 w-3.5" />
-            </HeaderIconBtn>
-            <HeaderIconBtn active={snapEnabled} dark={darkMode} onClick={() => setSnapEnabled((v) => !v)} title="Toggle Smart Snapping">
-              <Magnet className="h-3.5 w-3.5" />
-            </HeaderIconBtn>
-            <HeaderIconBtn active={showMinimap} dark={darkMode} onClick={() => setShowMinimap((v) => !v)} title="Toggle Minimap">
-              <MapIcon className="h-3.5 w-3.5" />
-            </HeaderIconBtn>
-            <HeaderIconBtn active={viewMode} dark={darkMode} onClick={() => setViewMode((v) => !v)} title="Read-Only View Mode">
-              <Eye className="h-3.5 w-3.5" />
-            </HeaderIconBtn>
-            <HeaderIconBtn active={darkMode} dark={darkMode} onClick={() => setDarkMode((v) => !v)} title="Toggle Dark Mode">
-              {darkMode ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-            </HeaderIconBtn>
-            <HeaderIconBtn active={false} dark={darkMode} onClick={() => setZenMode(true)} title="Zen Mode">
-              <Maximize2 className="h-3.5 w-3.5" />
-            </HeaderIconBtn>
-            <HeaderIconBtn active={false} dark={darkMode} onClick={() => setHelpOpen(true)} title="Shortcuts (?)">
-              <HelpCircle className="h-3.5 w-3.5" />
-            </HeaderIconBtn>
 
-            <div className={`mx-1 hidden h-5 w-px sm:block ${darkMode ? "bg-slate-800" : "bg-slate-200"}`} />
-
-            <label
-              className={`hidden h-8 cursor-pointer items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition sm:flex ${darkMode ? "border-slate-700 text-slate-300 hover:bg-slate-800" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}
-              title="Import JSON"
-            >
-              <Upload className="h-3.5 w-3.5" />
-              <input type="file" accept=".json,application/json" onChange={handleJsonImport} className="hidden" />
-            </label>
-            <button
-              className={`hidden h-8 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition sm:flex ${darkMode ? "border-slate-700 text-slate-300 hover:bg-slate-800" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}
-              onClick={() => window.dispatchEvent(new Event("whiteboard-export-json"))}
-              title="Export JSON"
-            >
-              <FileJson className="h-3.5 w-3.5" />
-            </button>
-            <button
-              className="flex h-8 items-center gap-1.5 rounded-lg bg-teal-600 px-3 text-xs font-medium text-white transition hover:bg-teal-700 shadow-sm"
-              onClick={() => window.dispatchEvent(new Event("whiteboard-export-png"))}
-              title="Export PNG"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">PNG</span>
-            </button>
-            <button
-              className={`flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition ${darkMode ? "border-slate-700 text-slate-200 hover:bg-slate-800" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}
-              onClick={() => window.dispatchEvent(new Event("whiteboard-export-svg"))}
-              title="Export SVG"
-            >
-              <FileCode2 className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">SVG</span>
-            </button>
-            {(!roomOwnerId || roomOwnerId === user.id) && (
+            {/* View & Canvas Menu */}
+            <div className="relative">
               <button
-                className={`flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium text-rose-600 transition ${darkMode ? "border-rose-900/60 hover:bg-rose-950/50" : "border-rose-200 bg-rose-50/60 hover:bg-rose-100"}`}
-                onClick={deleteRoom}
-                title="Delete Room from Database"
+                type="button"
+                onClick={() => setHeaderMenu((m) => (m === "view" ? null : "view"))}
+                className={`flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition ${
+                  headerMenu === "view"
+                    ? darkMode
+                      ? "border-teal-500 bg-teal-500/20 text-teal-300"
+                      : "border-teal-500 bg-teal-50 text-teal-700"
+                    : darkMode
+                      ? "border-slate-700 text-slate-200 hover:bg-slate-800"
+                      : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                }`}
+                title="View & Canvas Options"
               >
-                <Trash2 className="h-3.5 w-3.5" />
-                <span className="hidden lg:inline">Delete Room</span>
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">View</span>
+                <ChevronDown className="h-3 w-3 opacity-60" />
               </button>
-            )}
-            <div className={`mx-1 hidden h-5 w-px sm:block ${darkMode ? "bg-slate-800" : "bg-slate-200"}`} />
+
+              {headerMenu === "view" && (
+                <div
+                  className={`absolute right-0 top-10 z-50 w-56 overflow-hidden rounded-xl border p-1.5 shadow-xl ${
+                    darkMode ? "border-slate-700 bg-slate-900 text-slate-100" : "border-slate-200 bg-white text-slate-700"
+                  }`}
+                >
+                  {[
+                    { label: "Show Grid", icon: Grid3X3, active: showGrid, onClick: () => setShowGrid((v) => !v) },
+                    { label: "Smart Snapping", icon: Magnet, active: snapEnabled, onClick: () => setSnapEnabled((v) => !v) },
+                    { label: "Minimap", icon: MapIcon, active: showMinimap, onClick: () => setShowMinimap((v) => !v) },
+                    { label: "Read-Only Mode", icon: Eye, active: viewMode, onClick: () => setViewMode((v) => !v) },
+                    { label: darkMode ? "Light Mode" : "Dark Mode", icon: darkMode ? Sun : Moon, active: darkMode, onClick: () => setDarkMode((v) => !v) }
+                  ].map((item) => (
+                    <button
+                      key={item.label}
+                      type="button"
+                      onClick={item.onClick}
+                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium transition ${
+                        darkMode ? "hover:bg-slate-800" : "hover:bg-slate-50"
+                      }`}
+                    >
+                      <span className="flex items-center gap-2">
+                        <item.icon className="h-3.5 w-3.5 opacity-75" />
+                        {item.label}
+                      </span>
+                      <span
+                        className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
+                          item.active
+                            ? "bg-teal-600"
+                            : darkMode
+                              ? "bg-slate-700"
+                              : "bg-slate-200"
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-3 w-3 transform rounded-full bg-white shadow-xs transition-transform ${
+                            item.active ? "translate-x-3.5" : "translate-x-0.5"
+                          }`}
+                        />
+                      </span>
+                    </button>
+                  ))}
+
+                  <div className={`my-1 h-px ${darkMode ? "bg-slate-800" : "bg-slate-100"}`} />
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHeaderMenu(null);
+                      setMermaidOpen(true);
+                    }}
+                    className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium transition ${
+                      darkMode ? "hover:bg-slate-800" : "hover:bg-slate-50"
+                    }`}
+                  >
+                    <GitBranch className="h-3.5 w-3.5 opacity-75" />
+                    Mermaid Diagram
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHeaderMenu(null);
+                      setZenMode(true);
+                    }}
+                    className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium transition ${
+                      darkMode ? "hover:bg-slate-800" : "hover:bg-slate-50"
+                    }`}
+                  >
+                    <Maximize2 className="h-3.5 w-3.5 opacity-75" />
+                    Zen Mode
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHeaderMenu(null);
+                      setHelpOpen(true);
+                    }}
+                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium transition ${
+                      darkMode ? "hover:bg-slate-800" : "hover:bg-slate-50"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <HelpCircle className="h-3.5 w-3.5 opacity-75" />
+                      Shortcuts
+                    </span>
+                    <span
+                      className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                        darkMode ? "bg-slate-800 text-slate-300" : "bg-slate-100 text-slate-500"
+                      }`}
+                    >
+                      ?
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Export / Import Menu */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setHeaderMenu((m) => (m === "export" ? null : "export"))}
+                className="flex h-8 items-center gap-1.5 rounded-lg bg-teal-600 px-3 text-xs font-medium text-white shadow-sm transition hover:bg-teal-700"
+                title="Export & Import"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Export</span>
+                <ChevronDown className="h-3 w-3 opacity-80" />
+              </button>
+
+              {headerMenu === "export" && (
+                <div
+                  className={`absolute right-0 top-10 z-50 w-48 overflow-hidden rounded-xl border p-1.5 shadow-xl ${
+                    darkMode ? "border-slate-700 bg-slate-900 text-slate-100" : "border-slate-200 bg-white text-slate-700"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHeaderMenu(null);
+                      window.dispatchEvent(new Event("whiteboard-export-png"));
+                    }}
+                    className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium transition ${
+                      darkMode ? "hover:bg-slate-800" : "hover:bg-slate-50"
+                    }`}
+                  >
+                    <Download className="h-3.5 w-3.5 text-teal-600" />
+                    Export as PNG
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHeaderMenu(null);
+                      window.dispatchEvent(new Event("whiteboard-export-svg"));
+                    }}
+                    className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium transition ${
+                      darkMode ? "hover:bg-slate-800" : "hover:bg-slate-50"
+                    }`}
+                  >
+                    <FileCode2 className="h-3.5 w-3.5 text-teal-600" />
+                    Export as SVG
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHeaderMenu(null);
+                      window.dispatchEvent(new Event("whiteboard-export-json"));
+                    }}
+                    className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium transition ${
+                      darkMode ? "hover:bg-slate-800" : "hover:bg-slate-50"
+                    }`}
+                  >
+                    <FileJson className="h-3.5 w-3.5 text-teal-600" />
+                    Export JSON
+                  </button>
+                  <div className={`my-1 h-px ${darkMode ? "bg-slate-800" : "bg-slate-100"}`} />
+                  <label
+                    className={`flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium transition ${
+                      darkMode ? "hover:bg-slate-800" : "hover:bg-slate-50"
+                    }`}
+                  >
+                    <Upload className="h-3.5 w-3.5 opacity-75" />
+                    Import JSON
+                    <input
+                      type="file"
+                      accept=".json,application/json"
+                      onChange={(e) => {
+                        setHeaderMenu(null);
+                        handleJsonImport(e);
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+              )}
+            </div>
+
+            <div className={`mx-0.5 hidden h-5 w-px sm:block ${darkMode ? "bg-slate-800" : "bg-slate-200"}`} />
             <AccountMenu
               user={user}
               users={users}
