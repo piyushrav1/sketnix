@@ -89,3 +89,35 @@ export async function DELETE(request: Request) {
 
   return NextResponse.json({ deleted: true });
 }
+
+export async function PATCH(request: Request) {
+  const session = await getSessionFromRequest(request);
+  if (!session || session.isGuest) {
+    return NextResponse.json({ error: "Sign in required" }, { status: 401 });
+  }
+
+  let body: { code?: string; name?: string };
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+  }
+
+  const code = String(body.code || "").trim();
+  const name = String(body.name || "").trim().slice(0, 64);
+  if (!/^\d{6}$/.test(code) || name.length < 1) {
+    return NextResponse.json({ error: "Valid room code and name are required" }, { status: 400 });
+  }
+
+  await connectMongo();
+  const room = await Room.findOne({ code }).select("ownerId").lean() as { ownerId?: string | null } | null;
+  if (!room) {
+    return NextResponse.json({ error: "Room not found" }, { status: 404 });
+  }
+  if (room.ownerId !== session.id) {
+    return NextResponse.json({ error: "Only the room owner can rename this room" }, { status: 403 });
+  }
+
+  await Room.updateOne({ code }, { $set: { name } });
+  return NextResponse.json({ ok: true, name });
+}

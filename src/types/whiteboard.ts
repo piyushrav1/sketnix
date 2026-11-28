@@ -16,7 +16,15 @@ export type StrokeStyle = {
   roughness?: number;
   seed?: number;
 };
-export type User = { id: string; name: string; color: string };
+export type User = {
+  id: string;
+  name: string;
+  color: string;
+  avatar?: string;
+  email?: string;
+  provider?: string;
+  isGuest?: boolean;
+};
 
 export type Stroke = {
   strokeID: string;

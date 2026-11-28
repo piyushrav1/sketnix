@@ -51,6 +51,7 @@ import {
   Upload
 } from "lucide-react";
 import Link from "next/link";
+import { AccountMenu } from "./AccountMenu";
 import { ActiveUsers } from "./ActiveUsers";
 import { ChatSidebar } from "./ChatSidebar";
 import { CommandPalette, ConfirmModal, MermaidModal, SearchModal, ShortcutsModal, type CommandItem } from "./QuickModals";
@@ -367,6 +368,7 @@ export function WhiteboardRoom({ roomID }: { roomID: string }) {
             <div className={`hidden h-6 w-px md:block ${darkMode ? "bg-slate-800" : "bg-slate-200"}`} />
             <ActiveUsers
               users={users}
+              currentUserId={user.id}
               followingId={followingId}
               onSelectUser={(u) => {
                 if (u.id === user.id) return;
@@ -450,14 +452,18 @@ export function WhiteboardRoom({ roomID }: { roomID: string }) {
                 <span className="hidden lg:inline">Delete Room</span>
               </button>
             )}
-            {user.isGuest && (
-              <Link
-                href={`/login?redirect=${encodeURIComponent(`/room/${roomID}`)}`}
-                className="flex h-8 items-center rounded-lg border border-teal-500/30 bg-teal-50 px-2.5 text-xs font-semibold text-teal-700 transition hover:bg-teal-100"
-              >
-                Sign in
-              </Link>
-            )}
+            <div className={`mx-1 hidden h-5 w-px sm:block ${darkMode ? "bg-slate-800" : "bg-slate-200"}`} />
+            <AccountMenu
+              user={user}
+              users={users}
+              followingId={followingId}
+              onFollowUser={(u) => setFollowingId((prev) => (prev === u.id ? null : u.id))}
+              roomID={roomID}
+              isRoomOwner={!roomOwnerId || roomOwnerId === user.id}
+              onDeleteRoom={deleteRoom}
+              darkMode={darkMode}
+              onToggleDarkMode={() => setDarkMode((v) => !v)}
+            />
           </div>
         </header>
       )}

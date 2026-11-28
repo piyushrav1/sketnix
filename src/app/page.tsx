@@ -3,7 +3,8 @@
 import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, ExternalLink, Loader2, LogOut, Plus, Trash2 } from "lucide-react";
+import { ArrowRight, ExternalLink, Loader2, Plus, Trash2 } from "lucide-react";
+import { AccountMenu } from "@/components/AccountMenu";
 import { ConfirmModal } from "@/components/QuickModals";
 
 type AuthUser = {
@@ -109,13 +110,6 @@ export default function LandingPage() {
     }
   }
 
-  async function signOut() {
-    await fetch("/api/auth/logout", { method: "POST" });
-    setUser(null);
-    setMyRooms([]);
-    setName("");
-  }
-
   async function confirmDeleteRoom(roomCode: string) {
     const res = await fetch(`/api/rooms?code=${roomCode}`, { method: "DELETE" });
     if (res.ok) {
@@ -136,30 +130,14 @@ export default function LandingPage() {
 
         <div className="flex items-center gap-2.5">
           {user && !user.isGuest ? (
-            <>
-              <div className="flex items-center gap-2 rounded-full border border-slate-200 bg-white py-1 pl-1.5 pr-3 shadow-xs">
-                {user.avatar ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={user.avatar} alt={user.name} className="h-6 w-6 rounded-full object-cover" />
-                ) : (
-                  <span
-                    className="flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-bold text-white"
-                    style={{ backgroundColor: user.color }}
-                  >
-                    {user.name[0]?.toUpperCase() || "U"}
-                  </span>
-                )}
-                <span className="text-xs font-semibold text-slate-800">{user.name}</span>
-              </div>
-              <button
-                onClick={signOut}
-                className="flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600 transition hover:bg-slate-50"
-                title="Sign out"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Sign out</span>
-              </button>
-            </>
+            <AccountMenu
+              user={user}
+              onSignedOut={() => {
+                setUser(null);
+                setMyRooms([]);
+                setName("");
+              }}
+            />
           ) : (
             <>
               <Link

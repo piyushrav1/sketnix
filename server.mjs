@@ -22,8 +22,12 @@ function roomUsers(roomID) {
   return activeUsersByRoom.get(roomID);
 }
 
+function formatPublicUser({ id, name, color, avatar }) {
+  return { id, name, color, ...(avatar ? { avatar } : {}) };
+}
+
 function publicUsers(roomID) {
-  return [...roomUsers(roomID).values()].map(({ id, name, color }) => ({ id, name, color }));
+  return [...roomUsers(roomID).values()].map(formatPublicUser);
 }
 
 async function getRoomState(roomID) {
@@ -121,11 +125,12 @@ io.on("connection", (socket) => {
 
     const authUser = socket.data.authUser;
     const member = authUser
-      ? { id: authUser.id, name: authUser.name, color: authUser.color }
+      ? { id: authUser.id, name: authUser.name, color: authUser.color, avatar: authUser.avatar || "" }
       : {
           id: `anon_${socket.id}`,
           name: user?.name?.trim()?.slice(0, 32) || "Guest",
-          color: user?.color || "#2563eb"
+          color: user?.color || "#2563eb",
+          avatar: ""
         };
 
     socket.data.roomID = roomID;
@@ -556,7 +561,7 @@ io.on("connection", (socket) => {
 
     const users = roomUsers(roomID);
     users.delete(socket.id);
-    const remaining = [...users.values()].map(({ id, name, color }) => ({ id, name, color }));
+    const remaining = [...users.values()].map(formatPublicUser);
     if (users.size === 0) {
       activeUsersByRoom.delete(roomID);
     }
