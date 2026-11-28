@@ -14,6 +14,11 @@ export async function connectMongo() {
     dbName: "whiteboard-codex"
   });
 
-  await connectionPromise;
+  try {
+    await connectionPromise;
+  } catch (err) {
+    connectionPromise = null;
+    throw err;
+  }
   return mongoose.connection;
 }

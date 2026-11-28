@@ -286,6 +286,18 @@ export default function LandingPage() {
         )}
       </section>
 
+      <footer className="mx-auto mt-10 flex max-w-5xl flex-wrap items-center justify-between gap-3 border-t border-slate-200/80 pt-5 text-xs text-slate-400">
+        <span>Sketnix Collaborative Whiteboard</span>
+        <div className="flex items-center gap-4">
+          <Link href="/privacy" className="font-medium text-slate-500 hover:text-teal-700">
+            Privacy Policy
+          </Link>
+          <Link href="/terms" className="font-medium text-slate-500 hover:text-teal-700">
+            Terms of Service
+          </Link>
+        </div>
+      </footer>
+
       <ConfirmModal
         open={deleteTarget !== null}
         title={`Delete board ${deleteTarget}?`}

@@ -91,7 +91,12 @@ export function sessionCookieOptions(maxAge = SESSION_TTL_SECONDS) {
 export function sanitizeRedirect(target) {
   if (!target || typeof target !== "string") return "/";
   const trimmed = target.trim();
-  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.startsWith("/\\")) {
+  if (
+    !trimmed.startsWith("/") ||
+    trimmed.startsWith("//") ||
+    trimmed.startsWith("/\\") ||
+    /[\x00-\x1f\x7f]/.test(trimmed)
+  ) {
     return "/";
   }
   return trimmed;

@@ -100,8 +100,20 @@ io.use(async (socket, next) => {
   }
 });
 
+function safeSocketHandler(fn) {
+  return async (...args) => {
+    try {
+      await fn(...args);
+    } catch (err) {
+      console.error("[Sketnix Socket Error]", err?.message || err);
+    }
+  };
+}
+
 io.on("connection", (socket) => {
-  socket.on("join-room", async ({ roomID, user }) => {
+  const on = (event, fn) => socket.on(event, safeSocketHandler(fn));
+
+  on("join-room", async ({ roomID, user }) => {
     if (!/^\d{6}$/.test(roomID || "")) return socket.emit("room-error", "Invalid room code");
 
     const room = await Room.findOne({ code: roomID });
@@ -184,7 +196,7 @@ io.on("connection", (socket) => {
     socket.to(roomID).emit("stream-stroke", { strokeID, point });
   });
 
-  socket.on("end-stroke", async ({ strokeID, snapshot }) => {
+  on("end-stroke", async ({ strokeID, snapshot }) => {
     const { roomID } = socket.data;
     if (!roomID || !strokeID) return;
 
@@ -216,7 +228,7 @@ io.on("connection", (socket) => {
     io.to(roomID).emit("end-stroke", { strokeID, zIndex });
   });
 
-  socket.on("undo-request", async () => {
+  on("undo-request", async () => {
     const { roomID, user } = socket.data;
     if (!roomID || !user) return;
 
@@ -229,7 +241,7 @@ io.on("connection", (socket) => {
     if (stroke) io.to(roomID).emit("remove-stroke", { strokeID: stroke.strokeID });
   });
 
-  socket.on("redo-request", async () => {
+  on("redo-request", async () => {
     const { roomID, user } = socket.data;
     if (!roomID || !user) return;
 
@@ -260,7 +272,7 @@ io.on("connection", (socket) => {
     }
   });
 
-  socket.on("remove-stroke", async ({ strokeID }) => {
+  on("remove-stroke", async ({ strokeID }) => {
     const { roomID } = socket.data;
     if (!roomID || !strokeID) return;
 
@@ -272,7 +284,7 @@ io.on("connection", (socket) => {
     if (stroke) socket.to(roomID).emit("remove-stroke", { strokeID });
   });
 
-  socket.on("move-strokes", async ({ updates }) => {
+  on("move-strokes", async ({ updates }) => {
     const { roomID } = socket.data;
     if (!roomID || !Array.isArray(updates) || updates.length === 0) return;
 
@@ -297,7 +309,7 @@ io.on("connection", (socket) => {
     }
   });
 
-  socket.on("reorder-strokes", async ({ strokeIDs, direction }) => {
+  on("reorder-strokes", async ({ strokeIDs, direction }) => {
     const { roomID } = socket.data;
     if (!roomID || !Array.isArray(strokeIDs) || strokeIDs.length === 0) return;
 
@@ -323,65 +335,74 @@ io.on("connection", (socket) => {
     io.to(roomID).emit("strokes-reordered", { updates });
   });
 
-  socket.on("patch-strokes", async ({ patches }) => {
+  on("patch-strokes", async ({ patches }) => {
     const { roomID } = socket.data;
     if (!roomID || !Array.isArray(patches) || patches.length === 0) return;
 
-    const ops = patches
+    const cleanPatches = patches
       .filter((p) => p?.strokeID)
-      .map((p) => {
-        const set = {};
-        if (p.points) set.points = p.points;
-        if (p.box) set.box = p.box;
-        if (p.style) set.style = p.style;
-        if (p.groupId !== undefined) set.groupId = p.groupId;
-        if (p.locked !== undefined) set.locked = p.locked;
-        if (p.angle !== undefined) set.angle = p.angle;
-        if (p.link !== undefined) set.link = p.link === "" ? "" : isSafeHttpUrl(p.link) ? p.link : "";
-        return {
-          updateOne: {
-            filter: { roomID, strokeID: p.strokeID, isDeleted: false },
-            update: { $set: set }
-          }
-        };
-      });
+      .map((p) => ({
+        ...p,
+        ...(p.link !== undefined ? { link: p.link === "" ? "" : isSafeHttpUrl(p.link) ? p.link : "" } : {})
+      }));
+
+    const ops = cleanPatches.map((p) => {
+      const set = {};
+      if (p.points) set.points = p.points;
+      if (p.box) set.box = p.box;
+      if (p.style) set.style = p.style;
+      if (p.groupId !== undefined) set.groupId = p.groupId;
+      if (p.locked !== undefined) set.locked = p.locked;
+      if (p.angle !== undefined) set.angle = p.angle;
+      if (p.link !== undefined) set.link = p.link;
+      return {
+        updateOne: {
+          filter: { roomID, strokeID: p.strokeID, isDeleted: false },
+          update: { $set: set }
+        }
+      };
+    });
 
     if (ops.length > 0) {
       await Stroke.bulkWrite(ops);
-      socket.to(roomID).emit("strokes-patched", { patches });
+      socket.to(roomID).emit("strokes-patched", { patches: cleanPatches });
     }
   });
 
-  socket.on("import-strokes", async ({ items }) => {
+  on("import-strokes", async ({ items }) => {
     const { roomID, user } = socket.data;
     if (!roomID || !user || !Array.isArray(items) || items.length === 0) return;
 
+    const safeItems = items.slice(0, 500).filter((item) => item && item.strokeID);
+    if (safeItems.length === 0) return;
+
     const room = await Room.findOneAndUpdate(
       { code: roomID },
-      { $inc: { strokeCount: items.length } },
+      { $inc: { strokeCount: safeItems.length } },
       { new: true }
     );
-    let z = (room?.strokeCount || items.length) - items.length + 1;
+    let z = (room?.strokeCount || safeItems.length) - safeItems.length + 1;
 
-    const docs = items.map((item) => ({
-      strokeID: item.strokeID,
+    const docs = safeItems.map((item) => ({
+      strokeID: String(item.strokeID),
       roomID,
-      author: item.author || { id: user.id, name: user.name },
-      points: item.points || [],
+      author: { id: user.id, name: user.name },
+      points: Array.isArray(item.points) ? item.points : [],
       style: item.style || { color: "#111827", width: 4 },
       zIndex: z++,
       kind: item.kind || "stroke",
-      ...(item.text !== undefined ? { text: item.text } : {}),
+      ...(item.text !== undefined ? { text: String(item.text) } : {}),
       ...(item.box ? { box: item.box } : {}),
       ...(item.groupId ? { groupId: item.groupId } : {}),
-      ...(item.locked ? { locked: item.locked } : {})
+      ...(item.locked ? { locked: Boolean(item.locked) } : {}),
+      ...(item.link && isSafeHttpUrl(item.link) ? { link: item.link } : {})
     }));
 
     await Stroke.insertMany(docs, { ordered: false }).catch(() => {});
     io.to(roomID).emit("strokes-imported", { items: docs });
   });
 
-  socket.on("upsert-item", async ({ strokeID, points, style, kind, text, box, imageData, angle, link, startBinding, endBinding }) => {
+  on("upsert-item", async ({ strokeID, points, style, kind, text, box, imageData, angle, link, startBinding, endBinding }) => {
     const { roomID, user } = socket.data;
     if (!roomID || !user || !strokeID || !Array.isArray(points) || points.length === 0) return;
 
@@ -468,7 +489,7 @@ io.on("connection", (socket) => {
     socket.to(roomID).emit("laser-move", { id: user.id, x, y, color });
   });
 
-  socket.on("clear-canvas", async () => {
+  on("clear-canvas", async () => {
     const { roomID } = socket.data;
     if (!roomID) return;
 
@@ -481,7 +502,7 @@ io.on("connection", (socket) => {
     io.to(roomID).emit("clear-canvas");
   });
 
-  socket.on("delete-room", async () => {
+  on("delete-room", async () => {
     const { roomID, user } = socket.data;
     if (!roomID) return;
 
@@ -506,7 +527,7 @@ io.on("connection", (socket) => {
     io.to(roomID).emit("room-deleted");
   });
 
-  socket.on("chat-message", async ({ body }) => {
+  on("chat-message", async ({ body }) => {
     const { roomID, user } = socket.data;
     const clean = body?.trim();
     if (!roomID || !user || !clean) return;
@@ -533,8 +554,13 @@ io.on("connection", (socket) => {
       if (stroke.roomID === roomID && stroke.author.id === socket.data.user?.id) activeStrokes.delete(key);
     }
 
-    roomUsers(roomID).delete(socket.id);
-    io.to(roomID).emit("users-update", publicUsers(roomID));
+    const users = roomUsers(roomID);
+    users.delete(socket.id);
+    const remaining = [...users.values()].map(({ id, name, color }) => ({ id, name, color }));
+    if (users.size === 0) {
+      activeUsersByRoom.delete(roomID);
+    }
+    io.to(roomID).emit("users-update", remaining);
     socket.to(roomID).emit("cursor-leave", { id: socket.data.user?.id || socket.id });
   });
 });

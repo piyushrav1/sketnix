@@ -682,6 +682,18 @@ export function AuthForm({
         </p>
           </>
         )}
+
+        <p className="mt-5 border-t border-slate-100 pt-4 text-center text-[11px] text-slate-400">
+          By continuing, you agree to our{" "}
+          <Link href="/terms" className="font-medium text-slate-600 hover:text-teal-700 hover:underline">
+            Terms of Service
+          </Link>{" "}
+          and{" "}
+          <Link href="/privacy" className="font-medium text-slate-600 hover:text-teal-700 hover:underline">
+            Privacy Policy
+          </Link>
+          .
+        </p>
       </div>
 
       <ConfirmModal

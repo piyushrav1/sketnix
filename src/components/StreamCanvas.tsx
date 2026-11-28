@@ -799,7 +799,7 @@ export function StreamCanvas({
       }
 
       if (hitStroke) {
-        if ((event.ctrlKey || event.metaKey) && hitStroke.link) {
+        if ((event.ctrlKey || event.metaKey) && hitStroke.link && /^https?:\/\//i.test(hitStroke.link)) {
           window.open(hitStroke.link, "_blank", "noopener,noreferrer");
           return;
         }
