@@ -38,11 +38,17 @@ A high-performance, real-time collaborative visual workspace built for fast brai
 * **Object Eraser:** Hit-tested object eraser synced across all collaborators.
 
 ### 👥 Real-Time Collaboration & Productivity
-* **Live Cursors & Spotlight Follow:** Color-coded cursors and click-to-follow collaborator viewports.
+* **Live Cursors, Avatars & Spotlight Follow:** Color-coded cursors, real profile avatars (with initials fallback), and click-to-follow collaborator viewports with live collaborator search.
 * **Ephemeral Laser Pointer:** Temporary fading laser trails for live walkthroughs.
 * **Collaborative Chat:** Floating chat drawer with unread badges and persistent room history.
 * **Search & Command Palette:** `Ctrl+F` to jump to any text, sticky note, or frame; `Ctrl+K` for quick commands; `?` for keyboard shortcuts.
-* **Room Management & Persistence:** 6-digit room codes backed by MongoDB, plus **Delete Room** to permanently remove a room and its data.
+* **Room Management & Persistence:** 6-digit room codes backed by MongoDB, owner-only board renaming & deletion, and saved boards list.
+
+### 🔐 Authentication, Security & Account Dashboard
+* **Multi-Method Sign-In:** **Google OAuth 2.0 (PKCE)**, **Email & Password** with 6-digit email OTP verification (via Resend), **Forgot / Reset Password**, and instant **Guest Mode**.
+* **Strict Validation & Hardening:** Disposable email + DNS MX verification, strong password policy with live strength meter, `bcryptjs` hashing, `HttpOnly` / `SameSite=Lax` JWT sessions (`jose`), sliding-window rate limiting, account lockout, and HTTP security headers.
+* **Account Menu & `/account` Dashboard:** Clickable whiteboard avatar popover with quick saved boards, theme toggle, collaborator list, and a full `/account` dashboard to customize display name, avatar URL, cursor color, manage/rename/delete boards, change password, revoke all sessions, or delete account.
+* **Legal Pages:** Built-in [Privacy Policy](/privacy) and [Terms of Service](/terms).
 
 ### 💾 Export & Sharing
 * **PNG, SVG & JSON:** Export high-res PNG, full-board SVG, or save/import portable `.json` board files.
@@ -76,7 +82,7 @@ A high-performance, real-time collaborative visual workspace built for fast brai
 * **Graphics:** HTML5 Canvas API + RoughJS
 * **Real-time:** Socket.io
 * **Backend:** Node.js (Custom HTTP + Socket.io Server)
-* **Database:** MongoDB (Mongoose)
+* **Database & Auth:** MongoDB (Mongoose), `jose` JWT, `bcryptjs`, Google OAuth 2.0 (PKCE), Resend
 
 ---
 
@@ -103,6 +109,12 @@ A high-performance, real-time collaborative visual workspace built for fast brai
    Create a `.env.local` file in the root directory:
    ```env
    MONGODB_URI=your_mongodb_connection_string
+   AUTH_SECRET=your_64_char_random_secret
+   APP_URL=http://localhost:3000
+   GOOGLE_CLIENT_ID=your_google_oauth_client_id
+   GOOGLE_CLIENT_SECRET=your_google_oauth_client_secret
+   RESEND_API_KEY=your_resend_api_key
+   EMAIL_FROM=Sketnix <noreply@yourdomain.com>
    ```
 
 4. **Run the development server:**
