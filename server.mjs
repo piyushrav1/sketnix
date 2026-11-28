@@ -3,6 +3,7 @@ import next from "next";
 import { Server } from "socket.io";
 import { connectMongo } from "./src/server/db.js";
 import { Room, Stroke, Message, Snapshot } from "./src/server/models.js";
+import { getAuthSecret, getSessionFromCookieHeader, isSafeHttpUrl } from "./src/server/auth.js";
 
 const dev = process.env.NODE_ENV !== "production";
 const app = next({ dev });
@@ -61,12 +62,42 @@ async function getRoomState(roomID) {
 }
 
 await app.prepare();
+getAuthSecret();
 await connectMongo();
+
+const allowedOrigins = new Set(
+  [
+    "http://localhost:3000",
+    "https://sketnix.piyushravi.in",
+    "https://sketnix.onrender.com",
+    process.env.APP_URL
+  ]
+    .filter(Boolean)
+    .map((o) => o.replace(/\/$/, ""))
+);
 
 const httpServer = createServer((req, res) => handle(req, res));
 const io = new Server(httpServer, {
-  cors: { origin: "*" },
+  cors: {
+    origin: (origin, cb) => {
+      if (!origin || allowedOrigins.has(origin.replace(/\/$/, ""))) {
+        return cb(null, true);
+      }
+      return cb(new Error("Origin not allowed"));
+    },
+    credentials: true
+  },
   maxHttpBufferSize: 8e6
+});
+
+io.use(async (socket, next) => {
+  try {
+    const authUser = await getSessionFromCookieHeader(socket.handshake.headers.cookie || "");
+    socket.data.authUser = authUser;
+    next();
+  } catch {
+    next();
+  }
 });
 
 io.on("connection", (socket) => {
@@ -76,18 +107,22 @@ io.on("connection", (socket) => {
     const room = await Room.findOne({ code: roomID });
     if (!room) return socket.emit("room-error", "Room not found");
 
-    const member = {
-      id: user?.id || socket.id,
-      name: user?.name?.trim()?.slice(0, 32) || "Guest",
-      color: user?.color || "#2563eb"
-    };
+    const authUser = socket.data.authUser;
+    const member = authUser
+      ? { id: authUser.id, name: authUser.name, color: authUser.color }
+      : {
+          id: `anon_${socket.id}`,
+          name: user?.name?.trim()?.slice(0, 32) || "Guest",
+          color: user?.color || "#2563eb"
+        };
 
     socket.data.roomID = roomID;
     socket.data.user = member;
     socket.join(roomID);
     roomUsers(roomID).set(socket.id, member);
 
-    socket.emit("room-state", await getRoomState(roomID));
+    const state = await getRoomState(roomID);
+    socket.emit("room-state", { ...state, ownerId: room.ownerId || null });
     io.to(roomID).emit("users-update", publicUsers(roomID));
   });
 
@@ -302,7 +337,7 @@ io.on("connection", (socket) => {
         if (p.groupId !== undefined) set.groupId = p.groupId;
         if (p.locked !== undefined) set.locked = p.locked;
         if (p.angle !== undefined) set.angle = p.angle;
-        if (p.link !== undefined) set.link = p.link;
+        if (p.link !== undefined) set.link = p.link === "" ? "" : isSafeHttpUrl(p.link) ? p.link : "";
         return {
           updateOne: {
             filter: { roomID, strokeID: p.strokeID, isDeleted: false },
@@ -359,7 +394,7 @@ io.on("connection", (socket) => {
       if (box) existing.box = box;
       if (imageData !== undefined) existing.imageData = imageData;
       if (angle !== undefined) existing.angle = angle;
-      if (link !== undefined) existing.link = link;
+      if (link !== undefined) existing.link = link === "" ? "" : isSafeHttpUrl(link) ? link : "";
       if (startBinding !== undefined) existing.startBinding = startBinding;
       if (endBinding !== undefined) existing.endBinding = endBinding;
       existing.isDeleted = false;
@@ -399,7 +434,7 @@ io.on("connection", (socket) => {
       ...(box ? { box } : {}),
       ...(imageData ? { imageData } : {}),
       ...(angle !== undefined ? { angle } : {}),
-      ...(link ? { link } : {}),
+      ...(link && isSafeHttpUrl(link) ? { link } : {}),
       ...(startBinding ? { startBinding } : {}),
       ...(endBinding ? { endBinding } : {})
     });
@@ -447,8 +482,14 @@ io.on("connection", (socket) => {
   });
 
   socket.on("delete-room", async () => {
-    const { roomID } = socket.data;
+    const { roomID, user } = socket.data;
     if (!roomID) return;
+
+    const room = await Room.findOne({ code: roomID }).select("ownerId").lean();
+    if (!room) return;
+    if (room.ownerId && user?.id !== room.ownerId) {
+      return socket.emit("room-error", "Only the room owner can delete this room");
+    }
 
     await Promise.all([
       Room.deleteOne({ code: roomID }),

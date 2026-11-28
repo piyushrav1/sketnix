@@ -61,6 +61,7 @@ type RoomState = {
   snapshot: { image: string; strokeCount: number } | null;
   strokes: Stroke[];
   messages: ChatMessage[];
+  ownerId?: string | null;
 };
 
 export function WhiteboardRoom({ roomID }: { roomID: string }) {
@@ -107,10 +108,38 @@ export function WhiteboardRoom({ roomID }: { roomID: string }) {
     onConfirm: () => void;
   } | null>(null);
   const [boardItems, setBoardItems] = useState<Stroke[]>([]);
-  const [user, setUser] = useState<User>({ id: "", name: "Guest", color: "#2563eb" });
+  const [roomOwnerId, setRoomOwnerId] = useState<string | null>(null);
+  const [user, setUser] = useState<User & { isGuest?: boolean }>({ id: "", name: "Guest", color: "#2563eb", isGuest: true });
 
   useEffect(() => {
-    setUser(readUser());
+    let cancelled = false;
+    async function hydrateUser() {
+      try {
+        const res = await fetch("/api/auth/me");
+        const data = await res.json();
+        if (data.user) {
+          if (!cancelled) setUser(data.user);
+          return;
+        }
+        const guestRes = await fetch("/api/auth/guest", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({})
+        });
+        const guestData = await guestRes.json();
+        if (!cancelled && guestData.user) {
+          setUser(guestData.user);
+        }
+      } catch {
+        if (!cancelled) {
+          setUser({ id: crypto.randomUUID(), name: "Guest", color: "#2563eb", isGuest: true });
+        }
+      }
+    }
+    hydrateUser();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Zoom state lifted from StreamCanvas
@@ -136,6 +165,7 @@ export function WhiteboardRoom({ roomID }: { roomID: string }) {
     nextSocket.emit("join-room", { roomID, user });
     nextSocket.on("room-state", (state: RoomState) => {
       setRoomState(state);
+      setRoomOwnerId(state.ownerId || null);
       setMessages(state.messages);
     });
     nextSocket.on("users-update", setUsers);
@@ -410,14 +440,24 @@ export function WhiteboardRoom({ roomID }: { roomID: string }) {
               <FileCode2 className="h-3.5 w-3.5" />
               <span className="hidden md:inline">SVG</span>
             </button>
-            <button
-              className={`flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium text-rose-600 transition ${darkMode ? "border-rose-900/60 hover:bg-rose-950/50" : "border-rose-200 bg-rose-50/60 hover:bg-rose-100"}`}
-              onClick={deleteRoom}
-              title="Delete Room from Database"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              <span className="hidden lg:inline">Delete Room</span>
-            </button>
+            {(!roomOwnerId || roomOwnerId === user.id) && (
+              <button
+                className={`flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium text-rose-600 transition ${darkMode ? "border-rose-900/60 hover:bg-rose-950/50" : "border-rose-200 bg-rose-50/60 hover:bg-rose-100"}`}
+                onClick={deleteRoom}
+                title="Delete Room from Database"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span className="hidden lg:inline">Delete Room</span>
+              </button>
+            )}
+            {user.isGuest && (
+              <Link
+                href={`/login?redirect=${encodeURIComponent(`/room/${roomID}`)}`}
+                className="flex h-8 items-center rounded-lg border border-teal-500/30 bg-teal-50 px-2.5 text-xs font-semibold text-teal-700 transition hover:bg-teal-100"
+              >
+                Sign in
+              </Link>
+            )}
           </div>
         </header>
       )}

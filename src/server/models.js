@@ -29,10 +29,39 @@ const styleSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const userSchema = new mongoose.Schema(
+  {
+    email: { type: String, unique: true, sparse: true, lowercase: true, trim: true },
+    name: { type: String, required: true, trim: true, maxlength: 32 },
+    passwordHash: { type: String, select: false },
+    avatar: { type: String, default: "" },
+    color: { type: String, default: "#0d9488" },
+    provider: { type: String, enum: ["credentials", "google", "guest"], default: "credentials" },
+    googleId: { type: String, unique: true, sparse: true },
+    emailVerified: { type: Boolean, default: false },
+    tokenVersion: { type: Number, default: 0 },
+    failedLoginAttempts: { type: Number, default: 0 },
+    lockUntil: { type: Date, default: null },
+    lastLoginAt: { type: Date, default: Date.now }
+  },
+  { timestamps: true }
+);
+
 const roomSchema = new mongoose.Schema(
   {
     code: { type: String, required: true, unique: true },
     name: { type: String, default: "Untitled board" },
+    ownerId: { type: String, index: true, default: null },
+    visibility: { type: String, enum: ["public", "private"], default: "public" },
+    members: {
+      type: [
+        {
+          userId: { type: String, required: true },
+          role: { type: String, enum: ["owner", "editor", "viewer"], default: "editor" }
+        }
+      ],
+      default: []
+    },
     strokeCount: { type: Number, default: 0 },
     latestSnapshot: { type: mongoose.Schema.Types.ObjectId, ref: "Snapshot" }
   },
@@ -92,6 +121,7 @@ const snapshotSchema = new mongoose.Schema(
 strokeSchema.index({ roomID: 1, zIndex: 1 });
 messageSchema.index({ roomID: 1, createdAt: 1 });
 
+export const User = mongoose.models.User || mongoose.model("User", userSchema);
 export const Room = mongoose.models.Room || mongoose.model("Room", roomSchema);
 export const Stroke = mongoose.models.Stroke || mongoose.model("Stroke", strokeSchema);
 export const Message = mongoose.models.Message || mongoose.model("Message", messageSchema);
